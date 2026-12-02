@@ -1,63 +1,124 @@
 name: Build DDLC iOS 6 Prototype
 
-on:
-  workflow_dispatch:
-    push:
-        branches:
-              - main
+on: [push, workflow_dispatch]
 
-              jobs:
-                build-ios6-armv7:
-                    runs-on: ubuntu-latest
-                        steps:
-                              - name: Checkout repository
-                                      uses: actions/checkout@v4
+jobs:
+  build-ios6-armv7:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-                                            - name: Install build dependencies
-                                                    run: |
-                                                              sudo apt-get update
-                                                                        sudo apt-get install -y clang llvm lld build-essential autoconf automake libtool pkg-config git zip unzip libssl-dev libplist-dev libxml2-dev uuid-dev python3
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm lld build-essential autoconf automake libtool pkg-config git zip unzip libssl-dev libplist-dev libxml2-dev uuid-dev python3
 
-                                                                              - name: Build ldid
-                                                                                      run: |
-                                                                                                git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
-                                                                                                          make -C /tmp/ldid
-                                                                                                                    sudo make -C /tmp/ldid install
+      - name: Build ldid
+        run: |
+          git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
+          make -C /tmp/ldid
+          sudo make -C /tmp/ldid install
 
-                                                                                                                          - name: Build cctools-port
-                                                                                                                                  run: |
-                                                                                                                                            git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
-                                                                                                                                                      cd /tmp/cctools-port/cctools
-                                                                                                                                                                CC=clang CXX=clang++ ./configure --prefix=/usr/local --target=arm-apple-darwin11
-                                                                                                                                                                          make -j$(nproc)
-                                                                                                                                                                                    sudo make install
+      - name: Build cctools-port
+        run: |
+          git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
+          cd /tmp/cctools-port/cctools
+          CC=clang CXX=clang++ ./configure --prefix=/usr/local --target=arm-apple-darwin11
+          make -j$(nproc)
+          sudo make install
 
-                                                                                                                                                                                          - name: Download iOS SDK
-                                                                                                                                                                                                  run: |
-                                                                                                                                                                                                            git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-                                                                                                                                                                                                                      ls -la /tmp/sdks
+      - name: Download iOS SDK
+        run: |
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+          ls -la /tmp/sdks
 
-                                                                                                                                                                                                                            - name: Compile binary and Info.plist
-                                                                                                                                                                                                                                    run: |
-                                                                                                                                                                                                                                              SDK_PATH=$(ls -d /tmp/sdks/iPhoneOS*.sdk | sort -V | head -n 1)
-                                                                                                                                                                                                                                                        echo "Using SDK: $SDK_PATH"
-                                                                                                                                                                                                                                                                  mkdir -p build/obj build/Payload/DDLC.app
+      - name: Compile binary and Info.plist
+        run: |
+          SDK_PATH=$(ls -d /tmp/sdks/iPhoneOS*.sdk | sort -V | head -n 1)
+          echo "Using SDK: $SDK_PATH"
+          mkdir -p build/obj build/Payload/DDLC.app
 
-                                                                                                                                                                                                                                                                            for src in src/*.m; do
-                                                                                                                                                                                                                                                                                        obj="build/obj/$(basename "${src%.m}.o")"
-                                                                                                                                                                                                                                                                                                    clang -target armv7-apple-ios6.0 -arch armv7 -isysroot "$SDK_PATH" -fno-objc-arc -O2 -Wall -c "$src" -o "$obj"
-                                                                                                                                                                                                                                                                                                              done
+          for src in src/*.m; do
+            obj="build/obj/$(basename "${src%.m}.o")"
+            clang -target armv7-apple-ios6.0 -arch armv7 -isysroot "$SDK_PATH" -fno-objc-arc -O2 -Wall -c "$src" -o "$obj"
+          done
 
-                                                                                                                                                                                                                                                                                                                        arm-apple-darwin11-ld \
-                                                                                                                                                                                                                                                                                                                                    -arch armv7 \
-                                                                                                                                                                                                                                                                                                                                                -ios_version_min 6.0.0 \
-                                                                                                                                                                                                                                                                                                                                                            -syslibroot "$SDK_PATH" \
-                                                                                                                                                                                                                                                                                                                                                                        -lSystem \
-                                                                                                                                                                                                                                                                                                                                                                                    -lobjc \
-                                                                                                                                                                                                                                                                                                                                                                                                -framework Foundation \
-                                                                                                                                                                                                                                                                                                                                                                                                            -framework UIKit \
-                                                                                                                                                                                                                                                                                                                                                                                                                        -framework CoreGraphics \
-                                                                                                                                                                                                                                                                                                                                                                                                                                    -framework QuartzCore \
+          arm-apple-darwin11-ld \
+            -arch armv7 \
+            -ios_version_min 6.0.0 \
+            -syslibroot "$SDK_PATH" \
+            -lSystem \
+            -lobjc \
+            -framework Foundation \
+            -framework UIKit \
+            -framework CoreGraphics \
+            -framework QuartzCore \
+            build/obj/*.o \
+            -o build/Payload/DDLC.app/DDLC
+
+          printf 'APPL????' > build/Payload/DDLC.app/PkgInfo
+
+          cat << 'EOF' > build/Payload/DDLC.app/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>ru</string>
+            <key>CFBundleDisplayName</key>
+            <string>DDLC</string>
+            <key>CFBundleExecutable</key>
+            <string>DDLC</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.port.ddlc.ios6</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>DDLC</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0</string>
+            <key>CFBundleSignature</key>
+            <string>????</string>
+            <key>CFBundleVersion</key>
+            <string>1.0</string>
+            <key>LSRequiresIPhoneOS</key>
+            <true/>
+            <key>MinimumOSVersion</key>
+            <string>6.0</string>
+            <key>UIDeviceFamily</key>
+            <array>
+              <integer>1</integer>
+            </array>
+            <key>UIInterfaceOrientation</key>
+            <string>UIInterfaceOrientationLandscapeRight</string>
+            <key>UIRequiredDeviceCapabilities</key>
+            <array>
+              <string>armv7</string>
+            </array>
+            <key>UIStatusBarHidden</key>
+            <true/>
+            <key>UISupportedInterfaceOrientations</key>
+            <array>
+              <string>UIInterfaceOrientationLandscapeRight</string>
+              <string>UIInterfaceOrientationLandscapeLeft</string>
+            </array>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Sign and package IPA
+        run: |
+          ldid -S build/Payload/DDLC.app/DDLC
+          cd build && zip -qr ../DDLC-iOS6-Proto1.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DDLC-iOS6-Proto1
+          path: DDLC-iOS6-Proto1.ipa                                                                                                                                                                                                              -framework QuartzCore \
                                                                                                                                                                                                                                                                                                                                                                                                                                                 build/obj/*.o \
                                                                                                                                                                                                                                                                                                                                                                                                                                                             -o build/Payload/DDLC.app/DDLC
 
