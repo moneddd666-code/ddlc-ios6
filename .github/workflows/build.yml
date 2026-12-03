@@ -69,25 +69,30 @@ jobs:
 
       - name: Download ARMv7 iOS SDK
         run: |
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks || true
+          git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks2 || true
+          ls -la /tmp/sdks /tmp/sdks2 2>/dev/null || true
+
           SDK_PATH=""
-          for sdk in $(ls -d /tmp/sdks/iPhoneOS*.sdk 2>/dev/null | sort -V); do
-            if grep -rq "armv7" "$sdk/usr/lib/libSystem"* 2>/dev/null || [ -f "$sdk/usr/lib/libSystem.dylib" ]; then
+          for sdk in $(find /tmp/sdks /tmp/sdks2 -maxdepth 2 -name "iPhoneOS*.sdk" 2>/dev/null | sort -V); do
+            if echo "$sdk" | grep -qi "simulator"; then
+              continue
+            fi
+            if [ -f "$sdk/usr/lib/libSystem.dylib" ] || [ -f "$sdk/usr/lib/system/liblaunch.dylib" ]; then
+              SDK_PATH="$sdk"
+              break
+            fi
+            if [ -f "$sdk/usr/lib/libSystem.tbd" ] && grep -q "armv7" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null && ! grep -q "iossimulator" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null; then
               SDK_PATH="$sdk"
               break
             fi
           done
+
           if [ -z "$SDK_PATH" ]; then
-            echo "Fallback to xybp888/iOS-SDKs..."
-            git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks2
-            for sdk in $(ls -d /tmp/sdks2/iPhoneOS*.sdk 2>/dev/null | sort -V); do
-              if grep -rq "armv7" "$sdk/usr/lib/libSystem"* 2>/dev/null || [ -f "$sdk/usr/lib/libSystem.dylib" ]; then
-                SDK_PATH="$sdk"
-                break
-              fi
-            done
+            SDK_PATH=$(find /tmp/sdks /tmp/sdks2 -maxdepth 2 -name "iPhoneOS*.sdk" 2>/dev/null | grep -v -i "simulator" | head -n 1 || true)
           fi
-          echo "Using SDK: $SDK_PATH"
+
+          echo "Selected SDK: $SDK_PATH"
           test -n "$SDK_PATH"
           echo "SDK_PATH=$SDK_PATH" >> "$GITHUB_ENV"
 
