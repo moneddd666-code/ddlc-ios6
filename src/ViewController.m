@@ -10,15 +10,19 @@
 @property (nonatomic, retain) UILabel *statusLabel;
 @property (nonatomic, retain) UIView *dialogueBox;
 @property (nonatomic, retain) UIButton *nextButton;
+
 @property (nonatomic, retain) UIImageView *backgroundImageView;
-@property (nonatomic, retain) UIImageView *characterImageView;
+@property (nonatomic, retain) UIImageView *leftBodyView;
+@property (nonatomic, retain) UIImageView *rightBodyView;
+@property (nonatomic, retain) UIImageView *headView;
+
 @property (nonatomic, assign) NSInteger stepIndex;
 
 - (void)onNextTap:(id)sender;
 - (void)updateScreen;
 - (float)usedMemoryMB;
 - (UIImage *)loadImageAtPaths:(NSArray *)paths;
-- (UIImage *)loadFirstMonikaImage;
+- (UIImage *)loadMonikaPart:(NSString *)filename;
 
 @end
 
@@ -29,8 +33,12 @@
 @synthesize statusLabel = _statusLabel;
 @synthesize dialogueBox = _dialogueBox;
 @synthesize nextButton = _nextButton;
+
 @synthesize backgroundImageView = _backgroundImageView;
-@synthesize characterImageView = _characterImageView;
+@synthesize leftBodyView = _leftBodyView;
+@synthesize rightBodyView = _rightBodyView;
+@synthesize headView = _headView;
+
 @synthesize stepIndex = _stepIndex;
 
 - (void)dealloc {
@@ -39,8 +47,12 @@
     [_statusLabel release];
     [_dialogueBox release];
     [_nextButton release];
+
     [_backgroundImageView release];
-    [_characterImageView release];
+    [_leftBodyView release];
+    [_rightBodyView release];
+    [_headView release];
+
     [super dealloc];
 }
 
@@ -63,7 +75,6 @@
     return 0.0f;
 }
 
-// Загрузка картинки по нескольким возможным путям
 - (UIImage *)loadImageAtPaths:(NSArray *)paths {
     NSString *root = [[NSBundle mainBundle] resourcePath];
 
@@ -82,10 +93,8 @@
     return nil;
 }
 
-// Автоматически ищем первый PNG в папке Моники
-- (UIImage *)loadFirstMonikaImage {
-    NSString *root = [[NSBundle mainBundle] resourcePath];
-
+// Загружаем конкретную часть Моники
+- (UIImage *)loadMonikaPart:(NSString *)filename {
     NSArray *folders = [NSArray arrayWithObjects:
         @"Images/Characters/Monika",
         @"Resources/Images/Characters/Monika",
@@ -93,65 +102,23 @@
         nil
     ];
 
+    NSMutableArray *paths = [NSMutableArray array];
+
     for (NSString *folder in folders) {
-        NSString *directory =
-            [root stringByAppendingPathComponent:folder];
-
-        BOOL isDirectory = NO;
-
-        if (![[NSFileManager defaultManager]
-              fileExistsAtPath:directory
-              isDirectory:&isDirectory] || !isDirectory) {
-            continue;
-        }
-
-        NSError *error = nil;
-
-        NSArray *files =
-            [[NSFileManager defaultManager]
-             contentsOfDirectoryAtPath:directory
-             error:&error];
-
-        if (!files || error) {
-            continue;
-        }
-
-        NSArray *sortedFiles =
-            [files sortedArrayUsingSelector:@selector(compare:)];
-
-        for (NSString *file in sortedFiles) {
-            NSString *extension =
-                [[file pathExtension] lowercaseString];
-
-            if (![extension isEqualToString:@"png"]) {
-                continue;
-            }
-
-            NSString *fullPath =
-                [directory stringByAppendingPathComponent:file];
-
-            UIImage *image =
-                [UIImage imageWithContentsOfFile:fullPath];
-
-            if (image) {
-                return image;
-            }
-        }
+        [paths addObject:
+            [folder stringByAppendingPathComponent:filename]];
     }
 
-    return nil;
+    return [self loadImageAtPaths:paths];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
 
     self.view.backgroundColor =
-        [UIColor colorWithRed:0.72f
-                        green:0.78f
-                         blue:0.88f
-                        alpha:1.0f];
+        [UIColor colorWithWhite:0.1f alpha:1.0f];
 
-    // Фон классной комнаты
+    // Фон класса
     self.backgroundImageView =
         [[[UIImageView alloc] init] autorelease];
 
@@ -171,31 +138,61 @@
 
     [self.view addSubview:self.backgroundImageView];
 
-    // Спрайт Моники
-    self.characterImageView =
+    // Левая половина тела
+    self.leftBodyView =
         [[[UIImageView alloc] init] autorelease];
 
-    self.characterImageView.contentMode =
+    self.leftBodyView.contentMode =
         UIViewContentModeScaleAspectFit;
 
-    self.characterImageView.image =
-        [self loadFirstMonikaImage];
+    self.leftBodyView.image =
+        [self loadMonikaPart:@"1l.png"];
 
-    self.characterImageView.userInteractionEnabled = NO;
+    self.leftBodyView.userInteractionEnabled = NO;
 
-    [self.view addSubview:self.characterImageView];
+    [self.view addSubview:self.leftBodyView];
+
+    // Правая половина тела
+    self.rightBodyView =
+        [[[UIImageView alloc] init] autorelease];
+
+    self.rightBodyView.contentMode =
+        UIViewContentModeScaleAspectFit;
+
+    self.rightBodyView.image =
+        [self loadMonikaPart:@"1r.png"];
+
+    self.rightBodyView.userInteractionEnabled = NO;
+
+    [self.view addSubview:self.rightBodyView];
+
+    // Голова Моники
+    self.headView =
+        [[[UIImageView alloc] init] autorelease];
+
+    self.headView.contentMode =
+        UIViewContentModeScaleAspectFit;
+
+    self.headView.image =
+        [self loadMonikaPart:@"a.png"];
+
+    self.headView.userInteractionEnabled = NO;
+
+    [self.view addSubview:self.headView];
 
     // Информация о памяти
     self.statusLabel =
         [[[UILabel alloc] init] autorelease];
 
     self.statusLabel.backgroundColor =
-        [UIColor colorWithWhite:0.0f alpha:0.35f];
+        [UIColor colorWithWhite:0.0f alpha:0.45f];
 
     self.statusLabel.textColor = [UIColor whiteColor];
-    self.statusLabel.font = [UIFont systemFontOfSize:9.0f];
-    self.statusLabel.textAlignment = NSTextAlignmentCenter;
-    self.statusLabel.numberOfLines = 1;
+    self.statusLabel.font =
+        [UIFont systemFontOfSize:9.0f];
+
+    self.statusLabel.textAlignment =
+        NSTextAlignmentCenter;
 
     [self.view addSubview:self.statusLabel];
 
@@ -219,11 +216,12 @@
 
     [self.view addSubview:self.dialogueBox];
 
-    // Имя персонажа
+    // Имя
     self.nameLabel =
         [[[UILabel alloc] init] autorelease];
 
     self.nameLabel.backgroundColor = [UIColor clearColor];
+
     self.nameLabel.font =
         [UIFont boldSystemFontOfSize:13.0f];
 
@@ -235,12 +233,15 @@
 
     [self.dialogueBox addSubview:self.nameLabel];
 
-    // Реплика
+    // Диалог
     self.dialogueLabel =
         [[[UILabel alloc] init] autorelease];
 
     self.dialogueLabel.backgroundColor = [UIColor clearColor];
-    self.dialogueLabel.font = [UIFont systemFontOfSize:13.0f];
+
+    self.dialogueLabel.font =
+        [UIFont systemFontOfSize:13.0f];
+
     self.dialogueLabel.textColor =
         [UIColor colorWithWhite:0.12f alpha:1.0f];
 
@@ -289,31 +290,32 @@
     CGFloat width = bounds.size.width;
     CGFloat height = bounds.size.height;
 
-    // Фон занимает весь экран
     self.backgroundImageView.frame = bounds;
 
-    // Моника над окном диалога
-    CGFloat characterHeight = height - 115.0f;
+    // Все части персонажа используют одинаковый квадратный холст.
+    CGFloat characterSize = height - 115.0f;
 
-    if (characterHeight < 100.0f) {
-        characterHeight = 100.0f;
+    if (characterSize < 100.0f) {
+        characterSize = 100.0f;
     }
 
-    CGFloat characterWidth = width * 0.62f;
+    CGFloat characterX = (width - characterSize) / 2.0f;
 
-    self.characterImageView.frame = CGRectMake(
-        (width - characterWidth) / 2.0f,
-        5.0f,
-        characterWidth,
-        characterHeight
+    CGRect characterFrame = CGRectMake(
+        characterX,
+        0.0f,
+        characterSize,
+        characterSize
     );
 
-    // Информация о системе
+    self.leftBodyView.frame = characterFrame;
+    self.rightBodyView.frame = characterFrame;
+    self.headView.frame = characterFrame;
+
     self.statusLabel.frame = CGRectMake(
         5.0f, 4.0f, 170.0f, 15.0f
     );
 
-    // Окно диалога внизу
     CGFloat boxHeight = 112.0f;
 
     self.dialogueBox.frame = CGRectMake(
@@ -338,36 +340,48 @@
         30.0f
     );
 
+    [self.view bringSubviewToFront:self.dialogueBox];
     [self.view bringSubviewToFront:self.nextButton];
     [self.view bringSubviewToFront:self.statusLabel];
 }
 
 - (void)onNextTap:(id)sender {
-    self.stepIndex = (self.stepIndex + 1) % 3;
+    self.stepIndex = (self.stepIndex + 1) % 6;
     [self updateScreen];
 }
 
 - (void)updateScreen {
-    NSArray *names = [NSArray arrayWithObjects:
-        @"Моника",
-        @"Моника",
-        @"Моника",
+    NSArray *expressions = [NSArray arrayWithObjects:
+        @"a.png",
+        @"b.png",
+        @"c.png",
+        @"d.png",
+        @"e.png",
+        @"f.png",
         nil
     ];
 
     NSArray *lines = [NSArray arrayWithObjects:
-
-        @"Привет! Добро пожаловать в Литературный клуб! Я Моника, президент клуба.",
-
-        @"Здесь мы любим читать стихи, писать истории и делиться своими произведениями.",
-
-        @"Надеюсь, тебе у нас понравится. Нажми «Далее», чтобы продолжить!",
-
+        @"Привет! Добро пожаловать в Литературный клуб! Я Моника.",
+        @"Рада, что ты решил заглянуть к нам!",
+        @"У нас очень дружный клуб.",
+        @"Мы любим читать и писать стихи.",
+        @"Надеюсь, тебе здесь понравится!",
+        @"Ну что, готов познакомиться с остальными?",
         nil
     ];
 
-    self.nameLabel.text =
-        [names objectAtIndex:self.stepIndex];
+    NSString *expression =
+        [expressions objectAtIndex:self.stepIndex];
+
+    UIImage *head =
+        [self loadMonikaPart:expression];
+
+    if (head) {
+        self.headView.image = head;
+    }
+
+    self.nameLabel.text = @"Моника";
 
     self.dialogueLabel.text =
         [lines objectAtIndex:self.stepIndex];
