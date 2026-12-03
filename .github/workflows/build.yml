@@ -4,7 +4,7 @@ on: [push, workflow_dispatch]
 
 jobs:
   build-ios6-armv7:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -12,7 +12,33 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm lld build-essential autoconf automake libtool pkg-config git zip unzip libssl-dev libplist-dev libxml2-dev uuid-dev libblocksruntime-dev python3
+          sudo apt-get install -y clang llvm lld cmake ninja-build build-essential autoconf automake libtool pkg-config git zip unzip libssl-dev libplist-dev libxml2-dev uuid-dev libblocksruntime-dev python3 python-is-python3
+
+      - name: Locate or build libdispatch
+        run: |
+          DISPATCH_SO=$(find /usr/share/swift /usr/lib /usr/local/lib -name "libdispatch.so" 2>/dev/null | head -n 1 || true)
+          DISPATCH_HDR=$(find /usr/share/swift /usr/include /usr/local/include -path "*/dispatch/dispatch.h" 2>/dev/null | head -n 1 || true)
+          if [ -z "$DISPATCH_SO" ] || [ -z "$DISPATCH_HDR" ]; then
+            echo "Building swift-corelibs-libdispatch..."
+            git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch.git /tmp/libdispatch
+            find /tmp/libdispatch -type f \( -name "*.cmake" -o -name "CMakeLists.txt" \) -exec sed -i 's/-Werror//g' {} +
+            cmake -S /tmp/libdispatch -B /tmp/libdispatch/build -G Ninja \
+              -DCMAKE_C_COMPILER=clang \
+              -DCMAKE_CXX_COMPILER=clang++ \
+              -DCMAKE_INSTALL_PREFIX=/usr/local \
+              -DENABLE_SWIFT=OFF \
+              -DBUILD_TESTING=OFF
+            cmake --build /tmp/libdispatch/build -j$(nproc)
+            sudo cmake --install /tmp/libdispatch/build
+            sudo ldconfig
+            DISPATCH_SO=$(find /usr/local -name "libdispatch.so" 2>/dev/null | head -n 1)
+            DISPATCH_HDR=$(find /usr/local -path "*/dispatch/dispatch.h" 2>/dev/null | head -n 1)
+          fi
+          DISPATCH_LIB_DIR=$(dirname "$DISPATCH_SO")
+          DISPATCH_INC_DIR=$(dirname "$(dirname "$DISPATCH_HDR")")
+          echo "DISPATCH_LIB_DIR=$DISPATCH_LIB_DIR" >> "$GITHUB_ENV"
+          echo "DISPATCH_INC_DIR=$DISPATCH_INC_DIR" >> "$GITHUB_ENV"
+          echo "Using libdispatch: $DISPATCH_SO (headers: $DISPATCH_INC_DIR)"
 
       - name: Build ldid
         run: |
@@ -20,36 +46,74 @@ jobs:
           make -C /tmp/ldid
           sudo make -C /tmp/ldid install
 
+      - name: Build apple-libtapi
+        run: |
+          git clone --depth 1 https://github.com/tpoechtrager/apple-libtapi.git /tmp/apple-libtapi
+          cd /tmp/apple-libtapi
+          CC=clang CXX=clang++ INSTALLPREFIX=/usr/local ./build.sh
+          sudo INSTALLPREFIX=/usr/local ./install.sh
+          sudo ldconfig
+
       - name: Build cctools-port
         run: |
           git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
           cd /tmp/cctools-port/cctools
-          CC=clang CXX=clang++ LDFLAGS="-lBlocksRuntime" ./configure --prefix=/usr/local --target=arm-apple-darwin11
+          CC=clang CXX=clang++ \
+            CFLAGS="-I${DISPATCH_INC_DIR}" \
+            CXXFLAGS="-I${DISPATCH_INC_DIR}" \
+            CPPFLAGS="-I${DISPATCH_INC_DIR}" \
+            LDFLAGS="-L${DISPATCH_LIB_DIR} -Wl,-rpath,${DISPATCH_LIB_DIR} -Wl,-rpath,/usr/local/lib" \
+            ./configure --prefix=/usr/local --target=arm-apple-darwin11 --with-libtapi=/usr/local
           make -j$(nproc)
           sudo make install
 
-      - name: Download iOS SDK
+      - name: Download ARMv7 iOS SDK
         run: |
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          ls -la /tmp/sdks
+          SDK_PATH=""
+          for sdk in $(ls -d /tmp/sdks/iPhoneOS*.sdk 2>/dev/null | sort -V); do
+            if grep -rq "armv7" "$sdk/usr/lib/libSystem"* 2>/dev/null || [ -f "$sdk/usr/lib/libSystem.dylib" ]; then
+              SDK_PATH="$sdk"
+              break
+            fi
+          done
+          if [ -z "$SDK_PATH" ]; then
+            echo "Fallback to xybp888/iOS-SDKs..."
+            git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks2
+            for sdk in $(ls -d /tmp/sdks2/iPhoneOS*.sdk 2>/dev/null | sort -V); do
+              if grep -rq "armv7" "$sdk/usr/lib/libSystem"* 2>/dev/null || [ -f "$sdk/usr/lib/libSystem.dylib" ]; then
+                SDK_PATH="$sdk"
+                break
+              fi
+            done
+          fi
+          echo "Using SDK: $SDK_PATH"
+          test -n "$SDK_PATH"
+          echo "SDK_PATH=$SDK_PATH" >> "$GITHUB_ENV"
 
       - name: Compile binary and Info.plist
         run: |
-          SDK_PATH=$(ls -d /tmp/sdks/iPhoneOS*.sdk | sort -V | head -n 1)
-          echo "Using SDK: $SDK_PATH"
           mkdir -p build/obj build/Payload/DDLC.app
 
           for src in src/*.m; do
             obj="build/obj/$(basename "${src%.m}.o")"
-            clang -target armv7-apple-ios6.0 -arch armv7 -isysroot "$SDK_PATH" -fno-objc-arc -O2 -Wall -c "$src" -o "$obj"
+            echo "Compiling $src -> $obj"
+            clang -target armv7-apple-ios6.0 \
+              -miphoneos-version-min=6.0 \
+              -isysroot "$SDK_PATH" \
+              -F"$SDK_PATH/System/Library/Frameworks" \
+              -fno-objc-arc \
+              -O2 \
+              -c "$src" -o "$obj"
           done
 
           arm-apple-darwin11-ld \
             -arch armv7 \
-            -ios_version_min 6.0.0 \
+            -iphoneos_version_min 6.0.0 \
             -syslibroot "$SDK_PATH" \
             -lSystem \
             -lobjc \
+            -framework CoreFoundation \
             -framework Foundation \
             -framework UIKit \
             -framework CoreGraphics \
