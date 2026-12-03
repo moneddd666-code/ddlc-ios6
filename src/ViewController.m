@@ -6,30 +6,41 @@
 @interface ViewController ()
 
 @property (nonatomic, retain) UILabel *dialogueLabel;
+@property (nonatomic, retain) UILabel *nameLabel;
 @property (nonatomic, retain) UILabel *statusLabel;
 @property (nonatomic, retain) UIView *dialogueBox;
 @property (nonatomic, retain) UIButton *nextButton;
+@property (nonatomic, retain) UIImageView *backgroundImageView;
+@property (nonatomic, retain) UIImageView *characterImageView;
 @property (nonatomic, assign) NSInteger stepIndex;
 
 - (void)onNextTap:(id)sender;
 - (void)updateScreen;
 - (float)usedMemoryMB;
+- (UIImage *)loadImageAtPaths:(NSArray *)paths;
+- (UIImage *)loadFirstMonikaImage;
 
 @end
 
 @implementation ViewController
 
 @synthesize dialogueLabel = _dialogueLabel;
+@synthesize nameLabel = _nameLabel;
 @synthesize statusLabel = _statusLabel;
 @synthesize dialogueBox = _dialogueBox;
 @synthesize nextButton = _nextButton;
+@synthesize backgroundImageView = _backgroundImageView;
+@synthesize characterImageView = _characterImageView;
 @synthesize stepIndex = _stepIndex;
 
 - (void)dealloc {
     [_dialogueLabel release];
+    [_nameLabel release];
     [_statusLabel release];
     [_dialogueBox release];
     [_nextButton release];
+    [_backgroundImageView release];
+    [_characterImageView release];
     [super dealloc];
 }
 
@@ -52,72 +63,188 @@
     return 0.0f;
 }
 
+// Загрузка картинки по нескольким возможным путям
+- (UIImage *)loadImageAtPaths:(NSArray *)paths {
+    NSString *root = [[NSBundle mainBundle] resourcePath];
+
+    for (NSString *relativePath in paths) {
+        NSString *fullPath =
+            [root stringByAppendingPathComponent:relativePath];
+
+        UIImage *image =
+            [UIImage imageWithContentsOfFile:fullPath];
+
+        if (image) {
+            return image;
+        }
+    }
+
+    return nil;
+}
+
+// Автоматически ищем первый PNG в папке Моники
+- (UIImage *)loadFirstMonikaImage {
+    NSString *root = [[NSBundle mainBundle] resourcePath];
+
+    NSArray *folders = [NSArray arrayWithObjects:
+        @"Images/Characters/Monika",
+        @"Resources/Images/Characters/Monika",
+        @"Characters/Monika",
+        nil
+    ];
+
+    for (NSString *folder in folders) {
+        NSString *directory =
+            [root stringByAppendingPathComponent:folder];
+
+        BOOL isDirectory = NO;
+
+        if (![[NSFileManager defaultManager]
+              fileExistsAtPath:directory
+              isDirectory:&isDirectory] || !isDirectory) {
+            continue;
+        }
+
+        NSError *error = nil;
+
+        NSArray *files =
+            [[NSFileManager defaultManager]
+             contentsOfDirectoryAtPath:directory
+             error:&error];
+
+        if (!files || error) {
+            continue;
+        }
+
+        NSArray *sortedFiles =
+            [files sortedArrayUsingSelector:@selector(compare:)];
+
+        for (NSString *file in sortedFiles) {
+            NSString *extension =
+                [[file pathExtension] lowercaseString];
+
+            if (![extension isEqualToString:@"png"]) {
+                continue;
+            }
+
+            NSString *fullPath =
+                [directory stringByAppendingPathComponent:file];
+
+            UIImage *image =
+                [UIImage imageWithContentsOfFile:fullPath];
+
+            if (image) {
+                return image;
+            }
+        }
+    }
+
+    return nil;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
 
     self.view.backgroundColor =
-        [UIColor colorWithRed:1.0f
-                        green:0.90f
-                         blue:0.94f
+        [UIColor colorWithRed:0.72f
+                        green:0.78f
+                         blue:0.88f
                         alpha:1.0f];
 
-    // Заголовок
-    UILabel *title = [[UILabel alloc] init];
-    title.backgroundColor = [UIColor clearColor];
-    title.textAlignment = NSTextAlignmentCenter;
-    title.font = [UIFont boldSystemFontOfSize:17.0f];
-    title.textColor =
-        [UIColor colorWithRed:0.73f
-                        green:0.16f
-                         blue:0.42f
-                        alpha:1.0f];
+    // Фон классной комнаты
+    self.backgroundImageView =
+        [[[UIImageView alloc] init] autorelease];
 
-    title.text = @"Doki Doki Literature Club";
-    title.numberOfLines = 1;
+    self.backgroundImageView.contentMode =
+        UIViewContentModeScaleAspectFill;
 
-    [self.view addSubview:title];
-    [title release];
+    self.backgroundImageView.clipsToBounds = YES;
 
-    // Информация о системе
-    self.statusLabel = [[[UILabel alloc] init] autorelease];
-    self.statusLabel.backgroundColor = [UIColor clearColor];
+    self.backgroundImageView.image =
+        [self loadImageAtPaths:[NSArray arrayWithObjects:
+            @"Images/Backgrounds/class.png",
+            @"Resources/Images/Backgrounds/class.png",
+            @"Backgrounds/class.png",
+            @"class.png",
+            nil
+        ]];
+
+    [self.view addSubview:self.backgroundImageView];
+
+    // Спрайт Моники
+    self.characterImageView =
+        [[[UIImageView alloc] init] autorelease];
+
+    self.characterImageView.contentMode =
+        UIViewContentModeScaleAspectFit;
+
+    self.characterImageView.image =
+        [self loadFirstMonikaImage];
+
+    self.characterImageView.userInteractionEnabled = NO;
+
+    [self.view addSubview:self.characterImageView];
+
+    // Информация о памяти
+    self.statusLabel =
+        [[[UILabel alloc] init] autorelease];
+
+    self.statusLabel.backgroundColor =
+        [UIColor colorWithWhite:0.0f alpha:0.35f];
+
+    self.statusLabel.textColor = [UIColor whiteColor];
+    self.statusLabel.font = [UIFont systemFontOfSize:9.0f];
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
-    self.statusLabel.numberOfLines = 2;
-    self.statusLabel.font = [UIFont systemFontOfSize:11.0f];
-    self.statusLabel.textColor = [UIColor darkGrayColor];
+    self.statusLabel.numberOfLines = 1;
 
     [self.view addSubview:self.statusLabel];
 
     // Окно диалога
-    self.dialogueBox = [[[UIView alloc] init] autorelease];
+    self.dialogueBox =
+        [[[UIView alloc] init] autorelease];
 
     self.dialogueBox.backgroundColor =
-        [UIColor colorWithWhite:1.0f alpha:0.95f];
+        [UIColor colorWithWhite:1.0f alpha:0.94f];
 
-    self.dialogueBox.layer.cornerRadius = 9.0f;
-    self.dialogueBox.layer.borderWidth = 3.0f;
+    self.dialogueBox.layer.cornerRadius = 8.0f;
+    self.dialogueBox.layer.borderWidth = 2.0f;
 
     self.dialogueBox.layer.borderColor =
-        [UIColor colorWithRed:1.0f
-                        green:0.52f
+        [UIColor colorWithRed:0.95f
+                        green:0.55f
                          blue:0.70f
                         alpha:1.0f].CGColor;
 
-    // Окно не должно перехватывать касания
     self.dialogueBox.userInteractionEnabled = NO;
 
     [self.view addSubview:self.dialogueBox];
 
-    // Текст диалога
-    self.dialogueLabel = [[[UILabel alloc] init] autorelease];
+    // Имя персонажа
+    self.nameLabel =
+        [[[UILabel alloc] init] autorelease];
+
+    self.nameLabel.backgroundColor = [UIColor clearColor];
+    self.nameLabel.font =
+        [UIFont boldSystemFontOfSize:13.0f];
+
+    self.nameLabel.textColor =
+        [UIColor colorWithRed:0.75f
+                        green:0.20f
+                         blue:0.42f
+                        alpha:1.0f];
+
+    [self.dialogueBox addSubview:self.nameLabel];
+
+    // Реплика
+    self.dialogueLabel =
+        [[[UILabel alloc] init] autorelease];
 
     self.dialogueLabel.backgroundColor = [UIColor clearColor];
-    self.dialogueLabel.numberOfLines = 0;
-    self.dialogueLabel.font = [UIFont systemFontOfSize:15.0f];
+    self.dialogueLabel.font = [UIFont systemFontOfSize:13.0f];
     self.dialogueLabel.textColor =
-        [UIColor colorWithWhite:0.15f alpha:1.0f];
+        [UIColor colorWithWhite:0.12f alpha:1.0f];
 
-    self.dialogueLabel.textAlignment = NSTextAlignmentLeft;
+    self.dialogueLabel.numberOfLines = 0;
     self.dialogueLabel.userInteractionEnabled = NO;
 
     [self.dialogueBox addSubview:self.dialogueLabel];
@@ -127,15 +254,15 @@
         [UIButton buttonWithType:UIButtonTypeCustom];
 
     self.nextButton.backgroundColor =
-        [UIColor colorWithRed:1.0f
-                        green:0.52f
-                         blue:0.70f
+        [UIColor colorWithRed:0.95f
+                        green:0.48f
+                         blue:0.66f
                         alpha:1.0f];
 
-    self.nextButton.layer.cornerRadius = 8.0f;
+    self.nextButton.layer.cornerRadius = 7.0f;
 
     self.nextButton.titleLabel.font =
-        [UIFont boldSystemFontOfSize:14.0f];
+        [UIFont boldSystemFontOfSize:13.0f];
 
     [self.nextButton setTitle:@"Далее"
                      forState:UIControlStateNormal];
@@ -147,10 +274,6 @@
                         action:@selector(onNextTap:)
               forControlEvents:UIControlEventTouchUpInside];
 
-    self.nextButton.userInteractionEnabled = YES;
-    self.nextButton.enabled = YES;
-    self.nextButton.exclusiveTouch = YES;
-
     [self.view addSubview:self.nextButton];
 
     self.stepIndex = 0;
@@ -158,7 +281,6 @@
     [self updateScreen];
 }
 
-// Пересчёт координат при изменении размера экрана
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
 
@@ -167,61 +289,57 @@
     CGFloat width = bounds.size.width;
     CGFloat height = bounds.size.height;
 
-    // Заголовок
-    UILabel *title = nil;
+    // Фон занимает весь экран
+    self.backgroundImageView.frame = bounds;
 
-    for (UIView *view in self.view.subviews) {
-        if ([view isKindOfClass:[UILabel class]] &&
-            view != self.statusLabel) {
-            title = (UILabel *)view;
-            break;
-        }
+    // Моника над окном диалога
+    CGFloat characterHeight = height - 115.0f;
+
+    if (characterHeight < 100.0f) {
+        characterHeight = 100.0f;
     }
 
-    if (title) {
-        title.frame = CGRectMake(
-            10, 8, width - 20, 26
-        );
-    }
+    CGFloat characterWidth = width * 0.62f;
 
-    // Системная информация
-    self.statusLabel.frame = CGRectMake(
-        12, 36, width - 24, 42
+    self.characterImageView.frame = CGRectMake(
+        (width - characterWidth) / 2.0f,
+        5.0f,
+        characterWidth,
+        characterHeight
     );
 
-    // Диалоговое окно
-    CGFloat boxX = 16.0f;
-    CGFloat boxY = 84.0f;
-    CGFloat boxWidth = width - 32.0f;
-    CGFloat boxHeight = height - 160.0f;
+    // Информация о системе
+    self.statusLabel.frame = CGRectMake(
+        5.0f, 4.0f, 170.0f, 15.0f
+    );
 
-    if (boxHeight < 90.0f) {
-        boxHeight = 90.0f;
-    }
+    // Окно диалога внизу
+    CGFloat boxHeight = 112.0f;
 
     self.dialogueBox.frame = CGRectMake(
-        boxX, boxY, boxWidth, boxHeight
+        10.0f,
+        height - boxHeight - 6.0f,
+        width - 20.0f,
+        boxHeight
     );
 
-    // Текст внутри окна
+    self.nameLabel.frame = CGRectMake(
+        12.0f, 7.0f, width - 44.0f, 19.0f
+    );
+
     self.dialogueLabel.frame = CGRectMake(
-        12, 10,
-        boxWidth - 24,
-        boxHeight - 20
+        12.0f, 29.0f, width - 44.0f, 43.0f
     );
-
-    // Кнопка относительно нижнего края
-    CGFloat buttonWidth = 210.0f;
-    CGFloat buttonHeight = 42.0f;
 
     self.nextButton.frame = CGRectMake(
-        (width - buttonWidth) / 2.0f,
-        height - buttonHeight - 12.0f,
-        buttonWidth,
-        buttonHeight
+        width - 105.0f,
+        height - 43.0f,
+        85.0f,
+        30.0f
     );
 
     [self.view bringSubviewToFront:self.nextButton];
+    [self.view bringSubviewToFront:self.statusLabel];
 }
 
 - (void)onNextTap:(id)sender {
@@ -230,17 +348,26 @@
 }
 
 - (void)updateScreen {
+    NSArray *names = [NSArray arrayWithObjects:
+        @"Моника",
+        @"Моника",
+        @"Моника",
+        nil
+    ];
 
     NSArray *lines = [NSArray arrayWithObjects:
 
-        @"Моника: «Привет! Если ты читаешь этот текст на экране iPod touch 4, значит нативный движок под ARMv7 и iOS 6.1.6 успешно заработал!»",
+        @"Привет! Добро пожаловать в Литературный клуб! Я Моника, президент клуба.",
 
-        @"Саёри: «Кириллица отображается чётко, альбомный режим включён, а сенсорный экран отлично реагирует на нажатия!»",
+        @"Здесь мы любим читать стихи, писать истории и делиться своими произведениями.",
 
-        @"Юри: «Теперь мы готовы перенести все четыре акта сюжета, спрайты, фоны и музыку из твоей копии игры.»",
+        @"Надеюсь, тебе у нас понравится. Нажми «Далее», чтобы продолжить!",
 
         nil
     ];
+
+    self.nameLabel.text =
+        [names objectAtIndex:self.stepIndex];
 
     self.dialogueLabel.text =
         [lines objectAtIndex:self.stepIndex];
@@ -249,10 +376,9 @@
 
     self.statusLabel.text =
         [NSString stringWithFormat:
-            @"Экран: %.0fx%.0f pt | Retina x%.0f | ОЗУ: %.1f МБ",
+            @"%.0fx%.0f pt | ОЗУ: %.1f МБ",
             bounds.width,
             bounds.height,
-            [UIScreen mainScreen].scale,
             [self usedMemoryMB]
         ];
 }
