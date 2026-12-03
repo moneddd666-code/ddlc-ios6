@@ -71,26 +71,26 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks || true
           git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks2 || true
-          ls -la /tmp/sdks /tmp/sdks2 2>/dev/null || true
 
           SDK_PATH=""
           for sdk in $(find /tmp/sdks /tmp/sdks2 -maxdepth 2 -name "iPhoneOS*.sdk" 2>/dev/null | sort -V); do
-            if echo "$sdk" | grep -qi "simulator"; then
+            if echo "$sdk" | grep -qiE "simulator|watch|tv|macos|appletv"; then
               continue
             fi
-            if [ -f "$sdk/usr/lib/libSystem.dylib" ] || [ -f "$sdk/usr/lib/system/liblaunch.dylib" ]; then
-              SDK_PATH="$sdk"
-              break
+            if [ -f "$sdk/usr/lib/libSystem.tbd" ]; then
+              if grep -qi "simulator" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null; then
+                continue
+              fi
+              if grep -q "armv7" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null; then
+                SDK_PATH="$sdk"
+                break
+              fi
             fi
-            if [ -f "$sdk/usr/lib/libSystem.tbd" ] && grep -q "armv7" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null && ! grep -q "iossimulator" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null; then
+            if [ -f "$sdk/usr/lib/libSystem.dylib" ]; then
               SDK_PATH="$sdk"
               break
             fi
           done
-
-          if [ -z "$SDK_PATH" ]; then
-            SDK_PATH=$(find /tmp/sdks /tmp/sdks2 -maxdepth 2 -name "iPhoneOS*.sdk" 2>/dev/null | grep -v -i "simulator" | head -n 1 || true)
-          fi
 
           echo "Selected SDK: $SDK_PATH"
           test -n "$SDK_PATH"
