@@ -1,10 +1,17 @@
-name: Build DDLC iOS 6 Prototype
+name: Build DDLC iOS 6 Prototype 1
 
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-ios6-armv7:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -12,123 +19,207 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm lld cmake ninja-build build-essential autoconf automake libtool pkg-config git zip unzip libssl-dev libplist-dev libxml2-dev uuid-dev libblocksruntime-dev python3 python-is-python3
+          sudo apt-get install -y --no-install-recommends \
+            clang llvm lld cmake ninja-build build-essential \
+            autoconf automake libtool pkg-config git zip unzip \
+            libssl-dev libplist-dev libxml2-dev uuid-dev \
+            libblocksruntime-dev python3 python-is-python3
 
-      - name: Locate or build libdispatch
-        run: |
-          DISPATCH_SO=$(find /usr/share/swift /usr/lib /usr/local/lib -name "libdispatch.so" 2>/dev/null | head -n 1 || true)
-          DISPATCH_HDR=$(find /usr/share/swift /usr/include /usr/local/include -path "*/dispatch/dispatch.h" 2>/dev/null | head -n 1 || true)
-          if [ -z "$DISPATCH_SO" ] || [ -z "$DISPATCH_HDR" ]; then
-            echo "Building swift-corelibs-libdispatch..."
-            git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch.git /tmp/libdispatch
-            find /tmp/libdispatch -type f \( -name "*.cmake" -o -name "CMakeLists.txt" \) -exec sed -i 's/-Werror//g' {} +
-            cmake -S /tmp/libdispatch -B /tmp/libdispatch/build -G Ninja \
-              -DCMAKE_C_COMPILER=clang \
-              -DCMAKE_CXX_COMPILER=clang++ \
-              -DCMAKE_INSTALL_PREFIX=/usr/local \
-              -DENABLE_SWIFT=OFF \
-              -DBUILD_TESTING=OFF
-            cmake --build /tmp/libdispatch/build -j$(nproc)
-            sudo cmake --install /tmp/libdispatch/build
-            sudo ldconfig
-            DISPATCH_SO=$(find /usr/local -name "libdispatch.so" 2>/dev/null | head -n 1)
-            DISPATCH_HDR=$(find /usr/local -path "*/dispatch/dispatch.h" 2>/dev/null | head -n 1)
-          fi
-          DISPATCH_LIB_DIR=$(dirname "$DISPATCH_SO")
-          DISPATCH_INC_DIR=$(dirname "$(dirname "$DISPATCH_HDR")")
-          echo "DISPATCH_LIB_DIR=$DISPATCH_LIB_DIR" >> "$GITHUB_ENV"
-          echo "DISPATCH_INC_DIR=$DISPATCH_INC_DIR" >> "$GITHUB_ENV"
-          echo "Using libdispatch: $DISPATCH_SO (headers: $DISPATCH_INC_DIR)"
+      - name: Prepare cache directory
+        run: mkdir -p "$HOME/.cache/ddlc-ios6"
 
-      - name: Build ldid
+      - name: Restore cached iOS 6 toolchain and SDK
+        id: toolchain-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ddlc-ios6
+          key: ${{ runner.os }}-ubuntu-24.04-ddlc-ios6-armv7-ld64-904de2a-sdk-189a487-v1
+
+      - name: Build cross-toolchain (only on cache miss)
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
+
+          ROOT="$HOME/.cache/ddlc-ios6"
+          PREFIX="$ROOT/toolchain"
+          rm -rf "$PREFIX"
+          mkdir -p "$PREFIX/bin"
+
+          # cctools-port needs libdispatch on Linux. Build it once into the cache.
+          git clone --depth 1 https://github.com/swiftlang/swift-corelibs-libdispatch.git /tmp/swift-corelibs-libdispatch
+          find /tmp/swift-corelibs-libdispatch -type f \
+            \( -name '*.cmake' -o -name 'CMakeLists.txt' \) \
+            -exec sed -i 's/-Werror//g' {} +
+
+          cmake -S /tmp/swift-corelibs-libdispatch \
+            -B /tmp/swift-corelibs-libdispatch/build \
+            -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+            -DENABLE_SWIFT=OFF \
+            -DBUILD_TESTING=OFF
+          cmake --build /tmp/swift-corelibs-libdispatch/build --parallel "$(nproc)"
+          cmake --install /tmp/swift-corelibs-libdispatch/build
+
+          DISPATCH_SO="$(find "$PREFIX" -name libdispatch.so -print -quit)"
+          DISPATCH_HDR="$(find "$PREFIX" -path '*/dispatch/dispatch.h' -print -quit)"
+          test -n "$DISPATCH_SO"
+          test -n "$DISPATCH_HDR"
+          DISPATCH_LIB_DIR="$(dirname "$DISPATCH_SO")"
+          DISPATCH_INC_DIR="$(dirname "$(dirname "$DISPATCH_HDR")")"
+
+          # Build ldid locally; no sudo and no global /usr/local installation.
           git clone --depth 1 https://github.com/ProcursusTeam/ldid.git /tmp/ldid
-          make -C /tmp/ldid
-          sudo make -C /tmp/ldid install
+          make -C /tmp/ldid -j"$(nproc)"
+          make -C /tmp/ldid PREFIX="$PREFIX" install
 
-      - name: Build apple-libtapi
-        run: |
-          git clone --depth 1 https://github.com/tpoechtrager/apple-libtapi.git /tmp/apple-libtapi
-          cd /tmp/apple-libtapi
-          CC=clang CXX=clang++ INSTALLPREFIX=/usr/local ./build.sh
-          sudo INSTALLPREFIX=/usr/local ./install.sh
-          sudo ldconfig
+          # Use a known ld64 revision and explicitly disable TAPI. The SDK below
+          # contains classic Mach-O .dylib stubs, not modern .tbd stubs.
+          git clone --filter=blob:none --no-checkout \
+            https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
+          git -C /tmp/cctools-port checkout --detach 904de2a71d4da6a9b30d2efaf912a10ddc7d9ddb
 
-      - name: Build cctools-port
-        run: |
-          git clone --depth 1 https://github.com/tpoechtrager/cctools-port.git /tmp/cctools-port
           cd /tmp/cctools-port/cctools
           CC=clang CXX=clang++ \
             CFLAGS="-I${DISPATCH_INC_DIR}" \
             CXXFLAGS="-I${DISPATCH_INC_DIR}" \
             CPPFLAGS="-I${DISPATCH_INC_DIR}" \
-            LDFLAGS="-L${DISPATCH_LIB_DIR} -Wl,-rpath,${DISPATCH_LIB_DIR} -Wl,-rpath,/usr/local/lib" \
-            ./configure --prefix=/usr/local --target=arm-apple-darwin11 --with-libtapi=/usr/local
-          make -j$(nproc)
-          sudo make install
+            LDFLAGS="-L${DISPATCH_LIB_DIR} -Wl,-rpath,${DISPATCH_LIB_DIR}" \
+            ./configure \
+              --prefix="$PREFIX" \
+              --target=arm-apple-darwin11 \
+              --without-libtapi
 
-      - name: Download ARMv7 iOS SDK
+          make -j"$(nproc)"
+          make install
+
+          test -x "$PREFIX/bin/arm-apple-darwin11-ld"
+          test -x "$PREFIX/bin/ldid"
+
+      - name: Download and verify the legacy iPhoneOS 6.1 SDK
         run: |
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks || true
-          git clone --depth 1 https://github.com/xybp888/iOS-SDKs.git /tmp/sdks2 || true
+          set -euo pipefail
 
-          SDK_PATH=""
-          for sdk in $(find /tmp/sdks /tmp/sdks2 -maxdepth 2 -name "iPhoneOS*.sdk" 2>/dev/null | sort -V); do
-            if echo "$sdk" | grep -qiE "simulator|watch|tv|macos|appletv"; then
-              continue
-            fi
-            if [ -f "$sdk/usr/lib/libSystem.tbd" ]; then
-              if grep -qi "simulator" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null; then
-                continue
-              fi
-              if grep -q "armv7" "$sdk/usr/lib/libSystem.tbd" 2>/dev/null; then
-                SDK_PATH="$sdk"
-                break
-              fi
-            fi
-            if [ -f "$sdk/usr/lib/libSystem.dylib" ]; then
-              SDK_PATH="$sdk"
-              break
-            fi
-          done
+          ROOT="$HOME/.cache/ddlc-ios6"
+          SDK_REPO="$ROOT/sdk-source"
+          SDK_PATH="$ROOT/sdk/iPhoneOS6.1.sdk"
+          SDK_REV="189a487850e3351cf624b5cef9c8317138c89b05"
+          SDK_SHA256="7457837f7fe9fce8ec41b524f877b609683edee4998b6d041940cc543b718afb"
 
-          echo "Selected SDK: $SDK_PATH"
-          test -n "$SDK_PATH"
+          if [ ! -f "$SDK_PATH/usr/lib/libSystem.dylib" ]; then
+            rm -rf "$SDK_REPO" "$ROOT/sdk" "$ROOT/iPhoneOS6.1.sdk.zip"
+
+            # Sparse checkout fetches only the pinned iPhoneOS6.1.sdk archive parts.
+            git clone --filter=blob:none --no-checkout \
+              https://github.com/qianjigui/iOS-sdks.git "$SDK_REPO"
+            git -C "$SDK_REPO" sparse-checkout set --no-cone /iPhoneOS6.1.sdk/
+            git -C "$SDK_REPO" checkout --detach "$SDK_REV"
+
+            mapfile -t SDK_PARTS < <(
+              find "$SDK_REPO/iPhoneOS6.1.sdk" -maxdepth 1 -type f \
+                -name 'iPhoneOS6.1.sdk.zip.*' | sort
+            )
+            if [ "${#SDK_PARTS[@]}" -ne 3 ]; then
+              echo "Expected 3 parts of the pinned iPhoneOS 6.1 SDK archive; found ${#SDK_PARTS[@]}"
+              find "$SDK_REPO/iPhoneOS6.1.sdk" -maxdepth 1 -type f -print
+              exit 1
+            fi
+
+            cat "${SDK_PARTS[@]}" > "$ROOT/iPhoneOS6.1.sdk.zip"
+            echo "$SDK_SHA256  $ROOT/iPhoneOS6.1.sdk.zip" | sha256sum --check --status
+            mkdir -p "$ROOT/sdk"
+            unzip -q "$ROOT/iPhoneOS6.1.sdk.zip" -d "$ROOT/sdk"
+            rm -rf "$SDK_REPO" "$ROOT/iPhoneOS6.1.sdk.zip"
+          fi
+
+          # Fail early if the wrong SDK, simulator stubs, or the broken re-export
+          # set is accidentally selected in a future change.
+          test -f "$SDK_PATH/usr/lib/libSystem.dylib"
+          test -e "$SDK_PATH/usr/lib/system/liblaunch.dylib"
+          test -e "$SDK_PATH/System/Library/Frameworks/UIKit.framework/UIKit"
+          if find "$SDK_PATH" -type f -name '*.tbd' -print -quit | grep -q .; then
+            echo "Unexpected .tbd stub found in the legacy iPhoneOS 6.1 SDK"
+            exit 1
+          fi
+
+          echo "Using device SDK: $SDK_PATH"
           echo "SDK_PATH=$SDK_PATH" >> "$GITHUB_ENV"
 
-      - name: Compile binary and Info.plist
-        run: |
-          mkdir -p build/obj build/Payload/DDLC.app
+      - name: Save toolchain and SDK cache
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ddlc-ios6
+          key: ${{ runner.os }}-ubuntu-24.04-ddlc-ios6-armv7-ld64-904de2a-sdk-189a487-v1
 
-          for src in src/*.m; do
-            obj="build/obj/$(basename "${src%.m}.o")"
-            echo "Compiling $src -> $obj"
+      - name: Export toolchain paths
+        run: |
+          set -euo pipefail
+          PREFIX="$HOME/.cache/ddlc-ios6/toolchain"
+          test -x "$PREFIX/bin/arm-apple-darwin11-ld"
+          test -x "$PREFIX/bin/ldid"
+          echo "$PREFIX/bin" >> "$GITHUB_PATH"
+
+          DISPATCH_SO="$(find "$PREFIX" -name libdispatch.so -print -quit)"
+          if [ -n "$DISPATCH_SO" ]; then
+            DISPATCH_LIB_DIR="$(dirname "$DISPATCH_SO")"
+            echo "LD_LIBRARY_PATH=${DISPATCH_LIB_DIR}:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compile and link ARMv7 application
+        run: |
+          set -euo pipefail
+
+          PREFIX="$HOME/.cache/ddlc-ios6/toolchain"
+          APP="build/Payload/DDLC.app"
+          mkdir -p build/obj "$APP"
+
+          OBJECT_COUNT=0
+          for SRC in src/*.m; do
+            [ -f "$SRC" ] || continue
+            OBJ="build/obj/$(basename "${SRC%.m}.o")"
+            echo "Compiling $SRC"
             clang -target armv7-apple-ios6.0 \
               -miphoneos-version-min=6.0 \
               -isysroot "$SDK_PATH" \
               -F"$SDK_PATH/System/Library/Frameworks" \
               -fno-objc-arc \
               -O2 \
-              -c "$src" -o "$obj"
+              -c "$SRC" -o "$OBJ"
+            OBJECT_COUNT=$((OBJECT_COUNT + 1))
           done
 
-          arm-apple-darwin11-ld \
-            -arch armv7 \
-            -iphoneos_version_min 6.0.0 \
-            -syslibroot "$SDK_PATH" \
-            -lSystem \
-            -lobjc \
-            -framework CoreFoundation \
-            -framework Foundation \
-            -framework UIKit \
-            -framework CoreGraphics \
-            -framework QuartzCore \
+          if [ "$OBJECT_COUNT" -eq 0 ]; then
+            echo "No Objective-C source files were found in src/*.m"
+            exit 1
+          fi
+
+          # Link through Clang so it supplies the Darwin startup/runtime defaults;
+          # use the pinned ld64 and its legacy iOS 6-compatible argument mode.
+          clang -target armv7-apple-ios6.0 \
+            -fuse-ld="$PREFIX/bin/arm-apple-darwin11-ld" \
+            -mlinker-version=450 \
+            -miphoneos-version-min=6.0 \
+            -isysroot "$SDK_PATH" \
+            -F"$SDK_PATH/System/Library/Frameworks" \
+            -Wl,-sdk_version,6.1 \
+            -Wl,-no_data_const \
+            -Wl,-no_fixup_chains \
             build/obj/*.o \
-            -o build/Payload/DDLC.app/DDLC
+            -framework UIKit \
+            -framework Foundation \
+            -framework CoreGraphics \
+            -framework CoreFoundation \
+            -framework QuartzCore \
+            -lobjc \
+            -o "$APP/DDLC"
 
-          printf 'APPL????' > build/Payload/DDLC.app/PkgInfo
+          test -s "$APP/DDLC"
+          file "$APP/DDLC"
 
-          cat << 'EOF' > build/Payload/DDLC.app/Info.plist
+          printf 'APPL????' > "$APP/PkgInfo"
+          cat > "$APP/Info.plist" <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -176,15 +267,32 @@ jobs:
             </array>
           </dict>
           </plist>
-          EOF
+          PLIST
+
+          python3 - <<'PY'
+          import plistlib
+          with open("build/Payload/DDLC.app/Info.plist", "rb") as f:
+              plistlib.load(f)
+          print("Info.plist: OK")
+          PY
 
       - name: Sign and package IPA
         run: |
-          ldid -S build/Payload/DDLC.app/DDLC
-          cd build && zip -qr ../DDLC-iOS6-Proto1.ipa Payload
+          set -euo pipefail
+          PREFIX="$HOME/.cache/ddlc-ios6/toolchain"
+          APP="build/Payload/DDLC.app"
+
+          # SHA-1 is intentional for the legacy iOS 6 device.
+          "$PREFIX/bin/ldid" -S -Hsha1 "$APP/DDLC"
+
+          cd build
+          zip -qr "$GITHUB_WORKSPACE/DDLC-iOS6-Proto1.ipa" Payload
+          unzip -t "$GITHUB_WORKSPACE/DDLC-iOS6-Proto1.ipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: DDLC-iOS6-Proto1
           path: DDLC-iOS6-Proto1.ipa
+          if-no-files-found: error
+          compression-level: 0
